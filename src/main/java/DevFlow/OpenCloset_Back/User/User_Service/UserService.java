@@ -56,6 +56,9 @@ public class UserService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public UserResponeDto registerUser(UserCreateRequestDto requestDto) {
+        if (User.isReservedLoginKey(requestDto.getEmail())) {
+            throw new IllegalArgumentException("사용할 수 없는 이메일입니다.");
+        }
         // 이메일 중복 체크
         if (userRepository.findByEmail(requestDto.getEmail()).isPresent()) {
             throw new IllegalArgumentException("이미 사용 중인 이메일입니다.");
@@ -90,7 +93,7 @@ public class UserService {
         return new MyPageProfileResponseDto(
                 user.getNickname(),
                 user.getAddress(),
-                user.getEmail(),
+                user.contactEmail(),
                 user.getProfileImage());
     }
 
@@ -152,6 +155,9 @@ public class UserService {
 
     public void resetPassword(String email) {
         User user = findByEmail(email);
+        if (user.usesSeparateKakaoLogin()) {
+            throw new IllegalArgumentException("사용자를 찾을 수 없습니다.");
+        }
 
         String tempPassword = generateTempPassword();
 

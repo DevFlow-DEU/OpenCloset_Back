@@ -24,7 +24,8 @@ public class LoginService {
     private final BCryptPasswordEncoder passwordEncoder;
 
     public LoginResponseDto loginUser(LoginRequestDto requestDto) {
-        Optional<User> optionalUser = userRepository.findByEmail(requestDto.getEmail());
+        Optional<User> optionalUser = userRepository.findByEmail(requestDto.getEmail())
+                .filter(user -> !user.usesSeparateKakaoLogin());
 
         if (optionalUser.isPresent()) {
             User user = optionalUser.get();

@@ -1,6 +1,9 @@
 package DevFlow.OpenCloset_Back.Login;
 
 import DevFlow.OpenCloset_Back.Login.Dto.req.KakaoSignupRequestDto;
+import DevFlow.OpenCloset_Back.Login.Dto.req.LoginRequestDto;
+import DevFlow.OpenCloset_Back.Login.Jwt_Util.JwtUtil;
+import DevFlow.OpenCloset_Back.Login.Login_Service.LoginService;
 import DevFlow.OpenCloset_Back.Login.Dto.res.KakaoUserInfoDto;
 import DevFlow.OpenCloset_Back.Login.Kakao.service.KakaoService;
 import DevFlow.OpenCloset_Back.Login.RefreshToken.RefreshTokenService;
@@ -8,6 +11,8 @@ import DevFlow.OpenCloset_Back.User.User_Repository.UserRepository;
 import DevFlow.OpenCloset_Back.User.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
@@ -16,7 +21,8 @@ import static org.mockito.Mockito.*;
 class KakaoSignupTest {
     private final UserRepository repository = mock(UserRepository.class);
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
-    private final KakaoService service = new KakaoService(repository, mock(RefreshTokenService.class), encoder);
+    private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
+    private final KakaoService service = new KakaoService(repository, refreshTokens, encoder);
     private User user;
     private KakaoSignupRequestDto request;
 
@@ -100,37 +106,44 @@ class KakaoSignupTest {
     }
 
     @Test
-    void callbackDoesNotAutomaticallyLinkAnExistingEmail() {
+    void sameEmailCreatesDistinctAccountsAndTokenSubjects() {
+        user.setKakaoId(null);
+        user.setPassword(encoder.encode(request.getPassword()));
         var info = new KakaoUserInfoDto();
         info.setId(456L);
         var account = new KakaoUserInfoDto.KakaoAccount();
         account.setEmail(user.getEmail());
         info.setKakao_account(account);
-        assertThrows(IllegalArgumentException.class, () -> service.loginOrRegister(info));
-        verify(repository, never()).save(any());
-    }
 
-    @Test
-    void linkingRestoresKakaoLoginForAnExistingMember() {
-        var info = new KakaoUserInfoDto();
-        info.setId(123L);
-        user.setKakaoId(null);
-        user.setPassword(encoder.encode(request.getPassword()));
-        when(repository.findByEmailForUpdate(user.getEmail())).thenReturn(Optional.of(user));
+        var firstLogin = service.loginOrRegister(info);
+        var savedUser = ArgumentCaptor.forClass(User.class);
+        verify(repository).save(savedUser.capture());
+        User kakaoUser = savedUser.getValue();
 
-        assertThrows(IllegalArgumentException.class,
-                () -> service.linkExistingAccount(user.getEmail(), "wrong-password", info));
+        assertNotSame(user, kakaoUser);
         assertNull(user.getKakaoId());
-        verify(repository, never()).save(any());
+        assertEquals("456", kakaoUser.getKakaoId());
+        assertEquals(user.getEmail(), kakaoUser.getKakaoEmail());
+        assertEquals(user.getEmail(), firstLogin.getEmail());
+        assertTrue(firstLogin.isSignupRequired());
+        assertEquals(kakaoUser.getEmail(), JwtUtil.extractUsername(firstLogin.getAccessToken()));
+        verify(refreshTokens).saveRefreshToken(kakaoUser.getEmail(), firstLogin.getRefreshToken());
 
-        service.linkExistingAccount(user.getEmail(), request.getPassword(), info);
-        assertEquals("123", user.getKakaoId());
-        verify(repository).save(user);
+        when(repository.findByKakaoId("456")).thenReturn(Optional.of(kakaoUser));
+        var nextLogin = service.loginOrRegister(info);
+        assertEquals(kakaoUser.getEmail(), JwtUtil.extractUsername(nextLogin.getAccessToken()));
+        verify(repository, times(1)).save(any(User.class));
 
-        when(repository.findByKakaoId("123")).thenReturn(Optional.of(user));
-        var response = service.loginOrRegister(info);
-        assertEquals(user.getEmail(), response.getEmail());
-        assertFalse(response.isSignupRequired());
+        var emailService = new LoginService(repository, refreshTokens, encoder);
+        var credentials = new LoginRequestDto();
+        credentials.setEmail(user.getEmail());
+        credentials.setPassword(request.getPassword());
+        var emailLogin = emailService.loginUser(credentials);
+        assertEquals(user.getEmail(), JwtUtil.extractUsername(emailLogin.getAccessToken()));
+
+        kakaoUser.setPassword(user.getPassword());
+        when(repository.findByEmail(kakaoUser.getEmail())).thenReturn(Optional.of(kakaoUser));
+        credentials.setEmail(kakaoUser.getEmail());
+        assertThrows(ResponseStatusException.class, () -> emailService.loginUser(credentials));
     }
-
 }

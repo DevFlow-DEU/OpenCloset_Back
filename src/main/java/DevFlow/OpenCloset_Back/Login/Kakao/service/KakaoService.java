@@ -85,12 +85,6 @@ public class KakaoService {
             throw new IllegalArgumentException("카카오 사용자 ID가 필요합니다.");
         }
         String kakaoId = String.valueOf(kakaoUserInfo.getId());
-        String email = kakaoUserInfo.getEmail();
-
-        if (email == null || email.isEmpty()) {
-            email = "kakao_" + kakaoId + "@kakao.com";
-        }
-
         String nickname = kakaoUserInfo.getNickname();
         if (nickname == null || nickname.isEmpty()) {
             nickname = "카카오유저_" + kakaoId;
@@ -98,11 +92,9 @@ public class KakaoService {
 
         User curUser = userRepository.findByKakaoId(kakaoId).orElse(null);
         if (curUser == null) {
-            if (userRepository.findByEmail(email).isPresent()) {
-                throw new IllegalArgumentException("이미 등록된 이메일입니다. 기존 계정으로 로그인한 뒤 카카오 계정을 연결해주세요.");
-            }
             curUser = new User();
-            curUser.setEmail(email);
+            curUser.setEmail(User.KAKAO_LOGIN_KEY_PREFIX + UUID.randomUUID());
+            curUser.setKakaoEmail(kakaoUserInfo.getEmail());
             curUser.setKakaoId(kakaoId);
             curUser.setKakaoSignupCompleted(false);
 
@@ -119,7 +111,7 @@ public class KakaoService {
             curUser.setProfileImage("/images/default_profile.png");
 
             userRepository.save(curUser);
-            log.info("신규 카카오 사용자 통합 등록 - email: {}", email);
+            log.info("신규 카카오 회원 등록 - userId: {}", curUser.getId());
         }
 
         // ROLE_USER로 일반 로그인과 완전히 동일한 권한 부여
@@ -129,7 +121,7 @@ public class KakaoService {
         refreshTokenService.saveRefreshToken(curUser.getEmail(), refreshToken);
 
         LoginResponseDto response = new LoginResponseDto(
-                curUser.getEmail(),
+                curUser.contactEmail(),
                 curUser.getNickname(),
                 "카카오 로그인 성공",
                 accessToken,
@@ -137,31 +129,6 @@ public class KakaoService {
                 curUser.getProfileImage());
         response.setSignupRequired(!Boolean.TRUE.equals(curUser.getKakaoSignupCompleted()));
         return response;
-    }
-
-    @Transactional
-    public void linkExistingAccount(String email, String password, KakaoUserInfoDto kakaoUserInfo) {
-        if (kakaoUserInfo == null || kakaoUserInfo.getId() == null) {
-            throw new IllegalArgumentException("카카오 사용자 ID가 필요합니다.");
-        }
-
-        User user = userRepository.findByEmailForUpdate(email)
-                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
-        if (password == null || !passwordEncoder.matches(password, user.getPassword())) {
-            throw new IllegalArgumentException("기존 계정 비밀번호를 확인해주세요.");
-        }
-
-        String kakaoId = String.valueOf(kakaoUserInfo.getId());
-        if (kakaoId.equals(user.getKakaoId())) {
-            return;
-        }
-        if (user.getKakaoId() != null || userRepository.findByKakaoId(kakaoId).isPresent()) {
-            throw new IllegalArgumentException("이미 연결된 카카오 계정입니다.");
-        }
-
-        user.setKakaoId(kakaoId);
-        user.setKakaoSignupCompleted(true);
-        userRepository.save(user);
     }
 
     @Transactional
@@ -201,7 +168,7 @@ public class KakaoService {
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setKakaoSignupCompleted(true);
         userRepository.save(user);
-        return new UserResponeDto(user.getEmail(), user.getAddress(), user.getNickname(), user.getProfileImage());
+        return new UserResponeDto(user.contactEmail(), user.getAddress(), user.getNickname(), user.getProfileImage());
     }
 
 }
