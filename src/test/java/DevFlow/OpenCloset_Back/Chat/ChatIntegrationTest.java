@@ -2,6 +2,7 @@ package DevFlow.OpenCloset_Back.Chat;
 
 import DevFlow.OpenCloset_Back.Board.Repository.BoardRepository;
 import DevFlow.OpenCloset_Back.Board.entity.Board;
+import DevFlow.OpenCloset_Back.Board.Service.BoardService;
 import DevFlow.OpenCloset_Back.Chat.ChatMessage.Repository.ChatMessageRepository;
 import DevFlow.OpenCloset_Back.Chat.ChatRoom.Repository.ChatRoomRepository;
 import DevFlow.OpenCloset_Back.Chat.Controller.ChatMessageHandler;
@@ -15,6 +16,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -41,6 +44,13 @@ import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
 import java.lang.reflect.Type;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
@@ -61,6 +71,7 @@ class ChatIntegrationTest {
     @Autowired ChatRoomRepository rooms;
     @Autowired ChatMessageRepository messages;
     @Autowired ChatService chat;
+    @Autowired BoardService boardService;
     @Autowired ObjectMapper mapper;
     @Autowired TestRestTemplate rest;
     @Autowired PlatformTransactionManager transactions;
@@ -261,6 +272,111 @@ class ChatIntegrationTest {
         var confirmed = boards.findById(board.getId()).orElseThrow();
         assertThat(confirmed.getStatus()).isEqualTo("예약중");
         assertThat(confirmed.getBuyer().getId()).isEqualTo(wearer.getId());
+    }
+
+    @Test
+    void bothReservationPathsRejectInvalidRequestsWithoutChangingBoard() {
+        Long id = board.getId();
+        for (boolean viaChat : List.of(true, false)) {
+            assertThatIllegalArgumentException().isThrownBy(() -> reserve(viaChat, outsider, wearer.getId()));
+            assertThatIllegalArgumentException().isThrownBy(() -> reserve(viaChat, seller, seller.getId()));
+            assertThatIllegalArgumentException().isThrownBy(() -> reserve(viaChat, seller, null));
+            assertThatIllegalArgumentException().isThrownBy(() -> reserve(viaChat, seller, outsider.getId()))
+                    .withMessageContaining("채팅 참여자");
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> boardService.updateStatus(id, "대여중", seller, null));
+        var unchanged = boards.findById(id).orElseThrow();
+        assertThat(unchanged.getStatus()).isEqualTo("대여가능");
+        assertThat(unchanged.getBuyer()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void eitherReservationPathKeepsTheSameBuyerUntilReturn(boolean viaChat) {
+        Long id = board.getId();
+        reserve(viaChat, seller, wearer.getId());
+        var reserved = boards.findById(id).orElseThrow();
+        assertThat(reserved.getStatus()).isEqualTo("예약중");
+        assertThat(reserved.getBuyer().getId()).isEqualTo(wearer.getId());
+        assertThatIllegalArgumentException().isThrownBy(() -> boardService.updateStatus(id, "대여완료", seller, null));
+        assertThatIllegalArgumentException().isThrownBy(() -> boardService.updateStatus(id, "대여중", wearer, null));
+        var active = boardService.updateStatus(id, "대여중", seller, outsider.getId());
+        assertThat(active.getStatus()).isEqualTo("대여중");
+        assertThat(active.getBuyerId()).isEqualTo(wearer.getId());
+        var returned = boardService.updateStatus(id, "대여완료", seller, null);
+        assertThat(returned.getStatus()).isEqualTo("대여완료");
+        assertThat(returned.getBuyerId()).isEqualTo(wearer.getId());
+        assertThatIllegalArgumentException().isThrownBy(() -> reserve(!viaChat, seller, wearer.getId()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void reservationHttpContractAndCrossPathConflict(boolean chatFirst) throws Exception {
+        String confirm = "/chat/board/" + board.getId() + "/confirm/" + wearer.getId();
+        String status = "/board/" + board.getId() + "/status?status="
+                + URLEncoder.encode("예약중", StandardCharsets.UTF_8) + "&buyerId=";
+        var client = HttpClient.newHttpClient();
+        assertThat(patchAsSeller(client, status + outsider.getId()).statusCode()).isEqualTo(400);
+        var success = patchAsSeller(client, chatFirst ? confirm : status + wearer.getId());
+        assertThat(success.statusCode()).isEqualTo(200);
+        if (chatFirst) {
+            assertThat(success.body()).isEmpty();
+        } else {
+            var dto = mapper.readTree(success.body());
+            assertThat(dto.path("status").asText()).isEqualTo("예약중");
+            assertThat(dto.path("buyerId").asLong()).isEqualTo(wearer.getId());
+        }
+        var duplicate = patchAsSeller(client, chatFirst ? status + wearer.getId() : confirm);
+        assertThat(duplicate.statusCode()).isEqualTo(400);
+    }
+
+    private HttpResponse<String> patchAsSeller(HttpClient client, String path) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + JwtUtil.generateToken(seller.getEmail(), "ROLE_USER"))
+                .method("PATCH", HttpRequest.BodyPublishers.noBody()).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void tenConcurrentReservationsAcrossBothPathsHaveOneWinner() throws Exception {
+        chat.createRoom(board.getId(), outsider);
+        int count = 10;
+        var start = new CyclicBarrier(count);
+        var pool = Executors.newFixedThreadPool(count);
+        List<Future<Long>> results = new ArrayList<>();
+        try {
+            for (int i = 0; i < count; i++) {
+                boolean viaChat = i % 2 == 0;
+                Long buyerId = viaChat ? wearer.getId() : outsider.getId();
+                results.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    try {
+                        reserve(viaChat, seller, buyerId);
+                        return buyerId;
+                    } catch (IllegalArgumentException rejected) {
+                        assertThat(rejected).hasMessageContaining("예약중");
+                        return null;
+                    }
+                }));
+            }
+            List<Long> winners = new ArrayList<>();
+            for (var result : results) {
+                Long winner = result.get(20, TimeUnit.SECONDS);
+                if (winner != null) winners.add(winner);
+            }
+            var saved = boards.findById(board.getId()).orElseThrow();
+            assertThat(saved.getStatus()).isEqualTo("예약중");
+            assertThat(winners).containsExactly(saved.getBuyer().getId());
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private void reserve(boolean viaChat, User actor, Long buyerId) {
+        if (viaChat) chat.confirmDeal(board.getId(), buyerId, actor);
+        else boardService.updateStatus(board.getId(), "예약중", actor, buyerId);
     }
 
     private User createUser(String role, String suffix) {

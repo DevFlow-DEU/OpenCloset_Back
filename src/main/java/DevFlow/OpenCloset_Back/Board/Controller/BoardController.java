@@ -194,7 +194,7 @@ public class BoardController {
 
     @Operation(summary = "게시물 상태 변경 + Buyer 지정", description = "게시물의 대여 상태를 변경합니다. "
             + "본인이 올린 게시물(seller)만 변경 가능합니다. "
-            + "'예약중'으로 변경 시 buyerId(빌리는 사람)를 함께 보내야 합니다. "
+            + "'예약중'으로 변경 시 해당 상품의 채팅 참여자 ID인 buyerId를 함께 보내야 합니다. "
             + "상태 흐름: 대여가능 → 예약중(buyerId 필수) → 대여중 → 대여완료 (토큰 인증 필수)")
     @ApiResponse(responseCode = "200", description = "상태 변경 성공")
     @PatchMapping("/{id}/status")

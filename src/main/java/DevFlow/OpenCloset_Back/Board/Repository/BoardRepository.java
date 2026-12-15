@@ -14,10 +14,10 @@ import java.util.Optional;
 
 @Repository
 public interface BoardRepository extends JpaRepository<Board, Long> {
-        // 같은 상품의 채팅방 동시 생성 및 거래 확정을 직렬화합니다.
+        // 같은 상품의 채팅방 생성, 게시물 수정 및 대여 상태 변경을 직렬화합니다.
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("select b from Board b where b.id = :id")
-        Optional<Board> findByIdForChatUpdate(@Param("id") Long id);
+        Optional<Board> findByIdForUpdate(@Param("id") Long id);
 
         List<Board> findBySeller_Address(String address);
 

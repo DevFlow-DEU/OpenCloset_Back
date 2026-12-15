@@ -11,7 +11,7 @@ import DevFlow.OpenCloset_Back.Chat.dto.res.ChatMessageResponseDto;
 import DevFlow.OpenCloset_Back.Chat.dto.res.ChatRoomResponseDto;
 import DevFlow.OpenCloset_Back.Chat.dto.res.WearerListResponseDto;
 import DevFlow.OpenCloset_Back.Chat.Event.ChatMessageSentEvent;
-import DevFlow.OpenCloset_Back.User.User_Repository.UserRepository;
+import DevFlow.OpenCloset_Back.Rental.Service.RentalService;
 import DevFlow.OpenCloset_Back.User.entity.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,7 +40,7 @@ public class ChatService {
     private final ChatRoomRepository chatRoomRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final BoardRepository boardRepository;
-    private final UserRepository userRepository;
+    private final RentalService rentalService;
     private final ChatAccessService chatAccessService;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -53,7 +53,7 @@ public class ChatService {
         if (boardId == null || boardId <= 0) {
             throw new IllegalArgumentException("유효한 게시물 ID가 필요합니다.");
         }
-        Board board = boardRepository.findByIdForChatUpdate(boardId)
+        Board board = boardRepository.findByIdForUpdate(boardId)
                 .orElseThrow(() -> new IllegalArgumentException("게시물을 찾을 수 없습니다. id=" + boardId));
 
         User seller = board.getSeller();
@@ -143,34 +143,9 @@ public class ChatService {
      * 거래 확정 (buyer 지정)
      * 게시물 상태를 "예약중"으로 변경하고 buyer를 지정
      */
-    @Transactional
     public void confirmDeal(Long boardId, Long wearerId, User user) {
-        if (boardId == null || boardId <= 0 || wearerId == null || wearerId <= 0) {
-            throw new IllegalArgumentException("유효한 게시물과 대여 상대 ID가 필요합니다.");
-        }
-        Board board = boardRepository.findByIdForChatUpdate(boardId)
-                .orElseThrow(() -> new IllegalArgumentException("게시물을 찾을 수 없습니다. id=" + boardId));
-
-        if (!board.getSeller().getId().equals(user.getId())) {
-            throw new IllegalArgumentException("게시물의 판매자(seller)만 거래를 확정할 수 있습니다.");
-        }
-
-        if (!"대여가능".equals(board.getStatus())) {
-            throw new IllegalArgumentException("'대여가능' 상태의 게시물만 거래를 확정할 수 있습니다. 현재 상태: " + board.getStatus());
-        }
-
-        if (!chatRoomRepository.existsByBoardIdAndWearerId(boardId, wearerId)) {
-            throw new IllegalArgumentException("해당 상품의 채팅 참여자만 대여 상대로 확정할 수 있습니다.");
-        }
-
-        User buyer = userRepository.findById(wearerId)
-                .orElseThrow(() -> new IllegalArgumentException("유저를 찾을 수 없습니다. id=" + wearerId));
-
-        board.setBuyer(buyer);
-        board.setStatus("예약중");
-        boardRepository.save(board);
-
-        log.info("거래 확정 - boardId: {}, buyer: {}", boardId, buyer.getNickname());
+        rentalService.changeStatus(boardId, "예약중", user, wearerId);
+        log.info("거래 확정 - boardId: {}, buyerId: {}", boardId, wearerId);
     }
 
     /**

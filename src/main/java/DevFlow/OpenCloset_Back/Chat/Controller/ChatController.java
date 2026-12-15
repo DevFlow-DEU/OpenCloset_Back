@@ -243,10 +243,10 @@ public class ChatController {
             @ApiResponse(responseCode = "200", description = "거래 확정 성공 (응답 본문 없음)", content = @Content),
             @ApiResponse(responseCode = "400", description = "ID 오류, 없는 상품, 작성자가 아님, 잘못된 상품 상태 또는 채팅하지 않은 상대",
                     content = @Content(mediaType = "application/json", examples = {
-                            @ExampleObject(name = "ID 오류", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"유효한 게시물과 대여 상대 ID가 필요합니다.\",\"timestamp\":\"2026-11-11T10:00:00\"}"),
-                            @ExampleObject(name = "작성자 아님", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"게시물의 판매자(seller)만 거래를 확정할 수 있습니다.\",\"timestamp\":\"2026-11-11T10:00:00\"}"),
+                            @ExampleObject(name = "ID 오류", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"유효한 게시물 ID가 필요합니다.\",\"timestamp\":\"2026-11-11T10:00:00\"}"),
+                            @ExampleObject(name = "작성자 아님", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"본인의 게시물만 상태를 변경할 수 있습니다.\",\"timestamp\":\"2026-11-11T10:00:00\"}"),
                             @ExampleObject(name = "채팅하지 않은 상대", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"해당 상품의 채팅 참여자만 대여 상대로 확정할 수 있습니다.\",\"timestamp\":\"2026-11-11T10:00:00\"}"),
-                            @ExampleObject(name = "상품 상태 오류", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"'대여가능' 상태의 게시물만 거래를 확정할 수 있습니다. 현재 상태: 예약중\",\"timestamp\":\"2026-11-11T10:00:00\"}") })),
+                            @ExampleObject(name = "상품 상태 오류", value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"상태 전환이 불가능합니다. 현재: 예약중 → 요청: 예약중\",\"timestamp\":\"2026-11-11T10:00:00\"}") })),
             @ApiResponse(responseCode = "401", description = "토큰 누락·오류·만료",
                     content = @Content(mediaType = "text/plain", schema = @Schema(type = "string"), examples = @ExampleObject(value = UNAUTHORIZED_EXAMPLE)))
     })

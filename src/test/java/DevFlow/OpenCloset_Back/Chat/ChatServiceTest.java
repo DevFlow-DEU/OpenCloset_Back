@@ -1,6 +1,7 @@
 package DevFlow.OpenCloset_Back.Chat;
 
 import DevFlow.OpenCloset_Back.Board.Repository.BoardRepository;
+import DevFlow.OpenCloset_Back.Rental.Service.RentalService;
 import DevFlow.OpenCloset_Back.Board.entity.Board;
 import DevFlow.OpenCloset_Back.Chat.ChatMessage.Entity.ChatMessage;
 import DevFlow.OpenCloset_Back.Chat.ChatMessage.Repository.ChatMessageRepository;
@@ -36,7 +37,8 @@ class ChatServiceTest {
     private final UserRepository users = mock(UserRepository.class);
     private final ChatAccessService access = mock(ChatAccessService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-    private final ChatService service = new ChatService(rooms, messages, boards, users, access, events);
+    private final ChatService service = new ChatService(rooms, messages, boards,
+            new RentalService(boards, rooms, users), access, events);
 
     @Test
     @SuppressWarnings("deprecation")
@@ -126,7 +128,7 @@ class ChatServiceTest {
         Board board = new Board();
         board.setSeller(seller);
         board.setStatus("대여가능");
-        when(boards.findByIdForChatUpdate(3L)).thenReturn(Optional.of(board));
+        when(boards.findByIdForUpdate(3L)).thenReturn(Optional.of(board));
         when(rooms.existsByBoardIdAndWearerId(3L, 9L)).thenReturn(false);
         assertThatThrownBy(() -> service.confirmDeal(3L, 9L, seller)).isInstanceOf(IllegalArgumentException.class);
         assertThat(board.getBuyer()).isNull();
