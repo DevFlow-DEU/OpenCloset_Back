@@ -63,7 +63,7 @@ public class BoardController {
         });
     }
 
-    @Operation(summary = "상품 목록 커서 조회", description = "로그인 사용자의 프로필 주소와 같은 판매자의 상품을 수정일 내림차순·ID 내림차순으로 조회합니다. "
+    @Operation(summary = "상품 목록 커서 조회", description = "로그인 사용자의 프로필 주소와 같은 판매자의 상품을 대여완료 상품을 제외하고 수정일 내림차순·ID 내림차순으로 조회합니다. "
             + "size는 기본 20, 최대 100이며 첫 요청에서는 cursor를 생략합니다. 다음 요청에 nextCursor를 그대로 전달하고 hasNext가 false이면 중단합니다. "
             + "응답은 기존 배열에서 items, nextCursor, hasNext 객체로 변경되었습니다. 전체 개수는 집계하지 않습니다. "
             + "조회 중 상품이 수정되면 정렬 위치가 바뀌어 누락·중복될 수 있으므로 새로고침 시 cursor를 초기화합니다. (토큰 인증 필수)")
@@ -128,15 +128,15 @@ public class BoardController {
         return dto;
     }
 
-    @Operation(summary = "특정 게시물 상세 조회", description = "게시물 ID로 상세 정보를 조회합니다. seller/buyer 정보, 상태, 좌표, 대여기간, 이미지 목록, 찜 여부, 본인 게시물 여부가 포함됩니다.")
+    @Operation(summary = "특정 게시물 상세 조회", description = "게시물 ID로 상세 정보를 조회합니다. seller/buyer 정보, 상태, 좌표, 대여기간, 이미지 목록, 찜 여부, 본인 게시물 여부가 포함됩니다. 제공자 탈퇴로 삭제된 완료 상품은 해당 대여자에게만 보관 내역(archived=true)을 반환합니다.")
     @ApiResponse(responseCode = "200", description = "게시물 조회 성공")
     @GetMapping("/{id}")
     public BoardCreateResponsetDto getPost(
             @io.swagger.v3.oas.annotations.Parameter(description = "게시물 ID", example = "1") @PathVariable Long id,
             @AuthenticationPrincipal UserDetails userDetails) {
-        BoardCreateResponsetDto dto = boardService.getPost(id);
-        if (userDetails != null) {
-            User user = userService.findByEmail(userDetails.getUsername());
+        User user = userDetails == null ? null : userService.findByEmail(userDetails.getUsername());
+        BoardCreateResponsetDto dto = boardService.getPost(id, user);
+        if (user != null) {
             dto.setIsWished(wishlistService.isWished(user.getId(), id));
             dto.setIsOwner(user.getId().equals(dto.getSellerId()));
         } else {
@@ -192,17 +192,35 @@ public class BoardController {
     // 상태관리 API
     // ============================================
 
-    @Operation(summary = "게시물 상태 변경 + Buyer 지정", description = "게시물의 대여 상태를 변경합니다. "
+    @Operation(summary = "게시물 대여 상태 변경 및 예약 취소", description = "게시물의 대여 상태를 변경합니다. "
             + "본인이 올린 게시물(seller)만 변경 가능합니다. "
             + "'예약중'으로 변경 시 해당 상품의 채팅 참여자 ID인 buyerId를 함께 보내야 합니다. "
-            + "상태 흐름: 대여가능 → 예약중(buyerId 필수) → 대여중 → 대여완료 (토큰 인증 필수)")
-    @ApiResponse(responseCode = "200", description = "상태 변경 성공")
+            + "상태 흐름: 대여가능 → 예약중 → 대여중 → 대여완료. "
+            + "예약중인 상품을 대여가능으로 변경하면 예약이 취소되고 대여자 지정이 해제됩니다. "
+            + "예약 취소에는 buyerId가 필요하지 않습니다. (토큰 인증 필수)")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "상태 변경 성공. 예약 취소 시 status는 대여가능, buyerId는 null입니다.",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = BoardCreateResponsetDto.class))),
+            @ApiResponse(responseCode = "400", description = "존재하지 않는 게시물, 소유자가 아닌 요청, 허용되지 않는 상태 변경 또는 대여자 오류",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, examples = @ExampleObject(
+                            name = "대여 중 예약 취소 시도",
+                            value = """
+                                    {"status":400,"error":"Bad Request","message":"상태 전환이 불가능합니다. 현재: 대여중 → 요청: 대여가능","timestamp":"2026-12-15T12:00:00"}
+                                    """))),
+            @ApiResponse(responseCode = "401", description = "토큰 누락·오류·만료",
+                    content = @Content(mediaType = MediaType.TEXT_PLAIN_VALUE, schema = @Schema(type = "string")))
+    })
     @PatchMapping("/{id}/status")
     public BoardCreateResponsetDto updateStatus(
             @io.swagger.v3.oas.annotations.Parameter(description = "게시물 ID", example = "1") @PathVariable Long id,
-            @io.swagger.v3.oas.annotations.Parameter(description = "변경할 상태값 (대여가능 / 예약중 / 대여중 / 대여완료)", example = "예약중") @RequestParam String status,
-            @io.swagger.v3.oas.annotations.Parameter(description = "빌리는 사람(buyer)의 유저 ID. '예약중'일 때 필수", example = "7") @RequestParam(required = false) Long buyerId,
-            @AuthenticationPrincipal UserDetails userDetails) {
+            @Parameter(description = "변경할 상태", schema = @Schema(allowableValues = {"대여가능", "예약중", "대여중", "대여완료"}),
+                    examples = {@ExampleObject(name = "예약 취소", value = "대여가능"),
+                            @ExampleObject(name = "예약", value = "예약중"),
+                            @ExampleObject(name = "대여 시작", value = "대여중"),
+                            @ExampleObject(name = "반납 완료", value = "대여완료")}) @RequestParam String status,
+            @Parameter(description = "해당 상품의 채팅 참여자 ID. 예약중으로 변경할 때만 필수입니다.") @RequestParam(required = false) Long buyerId,
+            @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails) {
         String email = userDetails.getUsername();
         User user = userService.findByEmail(email);
         return boardService.updateStatus(id, status, user, buyerId);
@@ -226,7 +244,7 @@ public class BoardController {
     // Owner / Renter 필터 API
     // ============================================
 
-    @Operation(summary = "Owner(빌려준) 상품 목록 조회 (로직 구현됨 ✅)", description = "로그인한 유저가 '빌려준' 상품(seller이면서 buyer가 존재하는 게시물) 목록을 조회합니다. "
+    @Operation(summary = "Owner(빌려준) 상품 목록 조회 (로직 구현됨 ✅)", description = "로그인한 유저가 '빌려준' 상품(예약·대여 중이거나 반납이 완료된 게시물) 목록을 조회합니다. "
             + "status 파라미터로 상태 필터링 가능. 응답에 총 상품 수(totalCount)가 포함됩니다. (토큰 인증 필수)")
     @ApiResponse(responseCode = "200", description = "조회 성공")
     @GetMapping("/my/owner")
@@ -240,7 +258,7 @@ public class BoardController {
         return new BoardListResponseDto(boards, boards.size());
     }
 
-    @Operation(summary = "Renter(빌린) 상품 목록 조회 (로직 구현됨 ✅)", description = "로그인한 유저가 '빌린' 상품(buyer인 게시물) 목록을 조회합니다. "
+    @Operation(summary = "Renter(빌린) 상품 목록 조회 (로직 구현됨 ✅)", description = "로그인한 유저가 '빌린' 상품(제공자 탈퇴 후 보존된 완료 내역 포함, archived=true이면 상세 게시물 없음) 목록을 조회합니다. "
             + "status 파라미터로 상태 필터링 가능. 응답에 총 상품 수(totalCount)가 포함됩니다. (토큰 인증 필수)")
     @ApiResponse(responseCode = "200", description = "조회 성공")
     @GetMapping("/my/renter")

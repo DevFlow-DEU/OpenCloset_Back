@@ -16,7 +16,7 @@ public class BoardListRepository {
     public List<Board> findWindow(String address, LocalDateTime modifiedAt, Long beforeId, int limit) {
         // Fetch only to-one relations here so SQL LIMIT applies to products, not image rows.
         String jpql = "select b from Board b join fetch b.seller s left join fetch b.buyer "
-                + "where " + (address == null ? "s.address is null" : "s.address = :address");
+                + "where b.status <> '대여완료' and " + (address == null ? "s.address is null" : "s.address = :address");
         if (beforeId != null) {
             jpql += modifiedAt == null
                     ? " and b.modifiedAt is null and b.id < :beforeId"

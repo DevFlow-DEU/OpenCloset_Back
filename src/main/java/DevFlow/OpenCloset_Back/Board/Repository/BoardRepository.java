@@ -19,6 +19,10 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
         @Query("select b from Board b where b.id = :id")
         Optional<Board> findByIdForUpdate(@Param("id") Long id);
 
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("select b from Board b where b.seller.id = :id or b.buyer.id = :id order by b.id")
+        List<Board> lockForWithdrawal(@Param("id") Long id);
+
         List<Board> findBySeller_Address(String address);
 
         // The page has already been limited in SQL; load its images without collection-fetch pagination.
@@ -38,7 +42,7 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
                         "AND (:category IS NULL OR b.category = :category) " +
                         "AND (:minPrice IS NULL OR b.price >= :minPrice) " +
                         "AND (:maxPrice IS NULL OR b.price <= :maxPrice) " +
-                        "AND b.seller.address = :address")
+                        "AND b.status <> '대여완료' AND b.seller.address = :address")
         List<Board> searchBoards(
                         @Param("title") String title,
                         @Param("description") String description,
@@ -55,12 +59,6 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
 
         // 상태관리: seller의 게시물을 상태별로 조회 (최신순)
         List<Board> findBySellerIdAndStatusOrderByCreatedAtDesc(Long sellerId, String status);
-
-        // Owner 필터: seller이면서 buyer가 존재하는 게시물 (빌려준 이력이 있는 것)
-        List<Board> findBySellerIdAndBuyerIsNotNullOrderByCreatedAtDesc(Long sellerId);
-
-        // Owner 필터: seller이면서 buyer가 존재 + 상태별 필터
-        List<Board> findBySellerIdAndBuyerIsNotNullAndStatusOrderByCreatedAtDesc(Long sellerId, String status);
 
         // Renter 필터: buyer인 게시물 전체 조회 (빌린 것)
         List<Board> findByBuyerIdOrderByCreatedAtDesc(Long buyerId);

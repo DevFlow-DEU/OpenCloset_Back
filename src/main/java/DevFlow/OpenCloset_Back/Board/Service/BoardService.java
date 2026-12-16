@@ -9,6 +9,10 @@ import DevFlow.OpenCloset_Back.Board.entity.Board;
 import DevFlow.OpenCloset_Back.Rental.Service.RentalService;
 import DevFlow.OpenCloset_Back.User.entity.User;
 import DevFlow.OpenCloset_Back.Wishlist.Repository.WishlistRepository;
+import DevFlow.OpenCloset_Back.Rental.Repository.RentalHistoryRepository;
+import DevFlow.OpenCloset_Back.Rental.entity.RentalHistory;
+import java.util.Comparator;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +39,7 @@ public class BoardService {
     private final ShoesRepository shoesRepository;
     private final BagRepository bagRepository;
     private final RentalService rentalService;
+    private final RentalHistoryRepository histories;
     private final BoardListRepository boardListRepository;
     private final WishlistRepository wishlistRepository;
 
@@ -67,6 +72,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<TopsResponseDto> getTops() {
         return topRepository.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(TopsResponseDto::new)
                 .toList();
     }
@@ -74,6 +80,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<BottomsReponseDto> getBottoms() {
         return bottomRepository.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(BottomsReponseDto::new)
                 .toList();
     }
@@ -81,6 +88,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<OutherResponseDto> getOuters() {
         return outerRepository.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(OutherResponseDto::new)
                 .toList();
     }
@@ -88,6 +96,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<One_pieceResponseDto> getOnePieces() {
         return onePieceRepository.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(One_pieceResponseDto::new)
                 .toList();
     }
@@ -95,6 +104,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<JewelryResponseDto> getJewelry() {
         return jewelryRepossitory.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(JewelryResponseDto::new)
                 .toList();
     }
@@ -102,6 +112,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<ShoesResponseDto> getShoes() {
         return shoesRepository.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(ShoesResponseDto::new)
                 .toList();
     }
@@ -109,6 +120,7 @@ public class BoardService {
     @Transactional(readOnly = true)
     public List<BagsResponseDto> getBags() {
         return bagRepository.findAll().stream()
+                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
                 .map(BagsResponseDto::new)
                 .toList();
     }
@@ -177,10 +189,22 @@ public class BoardService {
         return new BoardCreateResponsetDto(board);
     }
 
-    @Transactional
-    public BoardCreateResponsetDto getPost(Long id) {
-        return boardRepository.findById(id).map(BoardCreateResponsetDto::new).orElseThrow(
-                () -> new IllegalArgumentException("아이디가 존재하지않습니다."));
+    @Transactional(readOnly = true)
+    public BoardCreateResponsetDto getPost(Long id, User viewer) {
+        var board = boardRepository.findById(id);
+        if (board.isPresent()) {
+            var dto = new BoardCreateResponsetDto(board.get());
+            if ("대여완료".equals(dto.getStatus()) && viewer != null
+                    && (viewer.getId().equals(dto.getSellerId()) || viewer.getId().equals(dto.getBuyerId()))) {
+                histories.findById(id).ifPresent(dto::applyHistory);
+            }
+            return dto;
+        }
+        return histories.findById(id)
+                .filter(record -> viewer != null && record.getSeller() == null && record.getBuyer() != null
+                        && viewer.getId().equals(record.getBuyer().getId()))
+                .map(BoardCreateResponsetDto::archived)
+                .orElseThrow(() -> new IllegalArgumentException("게시물을 찾을 수 없습니다."));
     }
 
     // ============================================
@@ -188,8 +212,9 @@ public class BoardService {
     // ============================================
 
     /**
-     * 게시물 상태 변경 (한 방향, 4단계)
+     * 게시물 대여 상태 변경 및 예약 취소
      * 대여가능 → 예약중 (buyerId 필수) → 대여중 → 대여완료
+     * 예약 취소는 예약중 → 대여가능
      * 본인(seller)만 변경 가능
      */
     @Transactional
@@ -212,53 +237,38 @@ public class BoardService {
             boards = boardRepository.findBySellerIdOrderByCreatedAtDesc(user.getId());
         }
 
-        return boards.stream()
-                .map(BoardCreateResponsetDto::new)
-                .toList();
+        return rentalList(boards, user.getId(), status, true);
     }
 
-    // ============================================
-    // Owner / Renter 필터 로직
-    // ============================================
-
-    /**
-     * Owner(빌려준) 상품 조회
-     * 로그인 유저가 seller이면서 buyer가 존재하는 게시물 (실제로 빌려준 이력)
-     * status가 null이면 전체 조회
-     */
     @Transactional(readOnly = true)
     public List<BoardCreateResponsetDto> getOwnerBoards(User user, String status) {
-        List<Board> boards;
-
-        if (status != null && !status.trim().isEmpty()) {
-            boards = boardRepository.findBySellerIdAndBuyerIsNotNullAndStatusOrderByCreatedAtDesc(user.getId(), status);
-        } else {
-            boards = boardRepository.findBySellerIdAndBuyerIsNotNullOrderByCreatedAtDesc(user.getId());
-        }
-
-        return boards.stream()
-                .map(BoardCreateResponsetDto::new)
+        return getMyBoards(user, status).stream()
+                .filter(dto -> dto.getBuyerId() != null || "대여완료".equals(dto.getStatus()))
                 .toList();
     }
 
-    /**
-     * Renter(빌린) 상품 조회
-     * 로그인 유저가 buyer인 게시물
-     * status가 null이면 전체 조회
-     */
     @Transactional(readOnly = true)
     public List<BoardCreateResponsetDto> getRenterBoards(User user, String status) {
-        List<Board> boards;
+        List<Board> boards = status == null || status.isBlank()
+                ? boardRepository.findByBuyerIdOrderByCreatedAtDesc(user.getId())
+                : boardRepository.findByBuyerIdAndStatusOrderByCreatedAtDesc(user.getId(), status);
+        return rentalList(boards, user.getId(), status, false);
+    }
 
-        if (status != null && !status.trim().isEmpty()) {
-            boards = boardRepository.findByBuyerIdAndStatusOrderByCreatedAtDesc(user.getId(), status);
-        } else {
-            boards = boardRepository.findByBuyerIdOrderByCreatedAtDesc(user.getId());
+    private List<BoardCreateResponsetDto> rentalList(List<Board> boards, Long memberId, String status, boolean owner) {
+        var items = boards.stream().map(BoardCreateResponsetDto::new).collect(Collectors.toCollection(ArrayList::new));
+        if (status != null && !status.isBlank() && !"대여완료".equals(status)) return items;
+
+        var byId = items.stream().collect(Collectors.toMap(BoardCreateResponsetDto::getId, item -> item));
+        var records = owner ? histories.findBySellerId(memberId) : histories.findByBuyerId(memberId);
+        for (RentalHistory record : records) {
+            var item = byId.get(record.getBoardId());
+            if (item != null) item.applyHistory(record);
+            else if (!owner && record.getSeller() == null) items.add(BoardCreateResponsetDto.archived(record));
         }
-
-        return boards.stream()
-                .map(BoardCreateResponsetDto::new)
-                .toList();
+        items.sort(Comparator.comparing(BoardCreateResponsetDto::getCreateAt,
+                Comparator.nullsLast(Comparator.reverseOrder())));
+        return items;
     }
 
     /**

@@ -244,6 +244,40 @@ class BoardPaginationIntegrationTest extends BoardPaginationTestDatabase {
     }
 
     @Test
+    void swaggerDocumentsReservationAndCancellation() throws Exception {
+        var response = rest.getForEntity("/v3/api-docs", byte[].class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode paths = mapper.readTree(response.getBody()).path("paths");
+        JsonNode operation = paths.path("/board/{id}/status").path("patch");
+        assertThat(operation.path("description").asText()).contains("예약이 취소", "buyerId가 필요하지 않습니다");
+        JsonNode status = java.util.stream.StreamSupport.stream(operation.path("parameters").spliterator(), false)
+                .filter(parameter -> parameter.path("name").asText().equals("status")).findFirst().orElseThrow();
+        assertThat(status.path("examples").path("예약 취소").path("value").asText()).isEqualTo("대여가능");
+        JsonNode confirm = paths.path("/chat/board/{boardId}/confirm/{wearerId}").path("patch");
+        for (String code : List.of("200", "400", "401")) {
+            assertThat(operation.path("responses").has(code)).isTrue();
+            assertThat(confirm.path("responses").has(code)).isTrue();
+        }
+    }
+
+    @Test
+    void swaggerDocumentsWithdrawalAndArchivedRental() throws Exception {
+        var response = rest.getForEntity("/v3/api-docs", byte[].class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode doc = mapper.readTree(response.getBody());
+        JsonNode paths = doc.path("paths");
+        JsonNode deletion = paths.path("/auth/delete").path("delete");
+        assertThat(deletion.path("description").asText()).contains("반납 후", "예약", "완료 이력");
+        assertThat(deletion.at("/responses/400/description").asText()).contains("대여 중");
+        for (String path : List.of("/board/my/renter", "/board/{id}")) {
+            assertThat(paths.path(path).at("/get/description").asText()).contains("archived=true");
+        }
+        JsonNode fields = doc.at("/components/schemas/BoardCreateResponsetDto/properties");
+        assertThat(fields.path("archived").path("type").asText()).isEqualTo("boolean");
+        assertThat(fields.path("completedAt").path("format").asText()).isEqualTo("date-time");
+    }
+
+    @Test
     void authenticationRemainsRequired() {
         assertThat(rest.getForEntity("/board/All", byte[].class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         HttpHeaders headers = new HttpHeaders();

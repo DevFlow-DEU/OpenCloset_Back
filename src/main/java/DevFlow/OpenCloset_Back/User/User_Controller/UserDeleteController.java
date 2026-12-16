@@ -25,10 +25,10 @@ public class UserDeleteController {
 
     private final UserService userService;
 
-    @Operation(summary = "회원 탈퇴", description = "현재 로그인된 사용자의 계정을 삭제합니다. JSON 바디로 'password'를 보내서 비밀번호가 일치해야 탈퇴됩니다. 관련된 게시글 및 데이터도 함께 삭제됩니다.")
+    @Operation(summary = "회원 탈퇴", description = "현재 로그인된 사용자의 계정을 삭제합니다. JSON 바디로 'password'를 보내서 비밀번호가 일치해야 탈퇴됩니다. 대여 중인 상품이 있으면 양쪽 모두 반납 후 탈퇴할 수 있습니다. 예약은 취소하고 본인 게시물은 삭제합니다. 완료 이력은 상대방만 조회할 수 있습니다.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "회원 탈퇴 성공", content = @Content(mediaType = "application/json", examples = @ExampleObject(value = "{\"message\": \"회원탈퇴가 완료되었습니다.\"}"))),
-            @ApiResponse(responseCode = "400", description = "비밀번호 불일치 또는 누락", content = @Content(mediaType = "application/json", examples = @ExampleObject(value = "{\"message\": \"비밀번호가 일치하지 않습니다.\"}"))),
+            @ApiResponse(responseCode = "400", description = "비밀번호 불일치·누락 또는 대여 중인 거래 존재", content = @Content(mediaType = "application/json", examples = @ExampleObject(value = "{\"message\": \"비밀번호가 일치하지 않습니다.\"}"))),
             @ApiResponse(responseCode = "401", description = "인증되지 않은 사용자", content = @Content(mediaType = "application/json", examples = @ExampleObject(value = "{\"message\": \"Unauthorized\"}")))
     })
     @DeleteMapping("/delete")

@@ -13,6 +13,11 @@ import DevFlow.OpenCloset_Back.Login.Jwt_Util.JwtUtil;
 import DevFlow.OpenCloset_Back.User.User_Repository.UserRepository;
 import DevFlow.OpenCloset_Back.User.entity.User;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import DevFlow.OpenCloset_Back.Rental.Repository.RentalHistoryRepository;
+import DevFlow.OpenCloset_Back.User.User_Service.UserService;
+import DevFlow.OpenCloset_Back.Wishlist.Entity.Wishlist;
+import DevFlow.OpenCloset_Back.Wishlist.Repository.WishlistRepository;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +77,10 @@ class ChatIntegrationTest {
     @Autowired ChatMessageRepository messages;
     @Autowired ChatService chat;
     @Autowired BoardService boardService;
+    @Autowired RentalHistoryRepository histories;
+    @Autowired UserService userService;
+    @Autowired BCryptPasswordEncoder encoder;
+    @Autowired WishlistRepository wishes;
     @Autowired ObjectMapper mapper;
     @Autowired TestRestTemplate rest;
     @Autowired PlatformTransactionManager transactions;
@@ -141,6 +150,8 @@ class ChatIntegrationTest {
         clients.forEach(WebSocketStompClient::stop);
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             if (board != null && board.getId() != null) {
+                histories.deleteById(board.getId());
+                wishes.deleteByBoardId(board.getId());
                 var fixtureRooms = rooms.findByBoardId(board.getId());
                 messages.deleteByChatRoomIn(fixtureRooms);
                 rooms.deleteAll(fixtureRooms);
@@ -330,6 +341,87 @@ class ChatIntegrationTest {
         assertThat(duplicate.statusCode()).isEqualTo(400);
     }
 
+    @Test
+    void sellerCanCancelReservationOverHttpAndReserveForAnotherWearer() throws Exception {
+        chat.confirmDeal(board.getId(), wearer.getId(), seller);
+        Long anotherRoomId = chat.createRoom(board.getId(), outsider).getRoomId();
+        String cancel = "/board/" + board.getId() + "/status?status="
+                + URLEncoder.encode("대여가능", StandardCharsets.UTF_8);
+        var client = HttpClient.newHttpClient();
+
+        var response = patchAsSeller(client, cancel);
+        assertThat(response.statusCode()).isEqualTo(200);
+        var dto = mapper.readTree(response.body());
+        assertThat(dto.path("status").asText()).isEqualTo("대여가능");
+        assertThat(dto.path("buyerId").isNull()).isTrue();
+        var cancelled = boards.findById(board.getId()).orElseThrow();
+        assertThat(cancelled.getBuyer()).isNull();
+        assertThat(cancelled.getStatus()).isEqualTo("대여가능");
+        assertThat(boardService.getRenterBoards(wearer, null)).isEmpty();
+        assertThat(rooms.findByBoardId(board.getId())).extracting(room -> room.getId())
+                .containsExactlyInAnyOrder(roomId, anotherRoomId);
+        assertThat(patchAsSeller(client, cancel).statusCode()).isEqualTo(400);
+
+        chat.confirmDeal(board.getId(), outsider.getId(), seller);
+        var rebooked = boards.findById(board.getId()).orElseThrow();
+        assertThat(rebooked.getStatus()).isEqualTo("예약중");
+        assertThat(rebooked.getBuyer().getId()).isEqualTo(outsider.getId());
+    }
+
+    @Test
+    void onlySellerCanCancelAndOnlyBeforeRentalStarts() {
+        Long id = board.getId();
+        assertThatIllegalArgumentException().isThrownBy(() -> boardService.updateStatus(id, "대여가능", seller, null));
+        chat.confirmDeal(id, wearer.getId(), seller);
+        for (User actor : List.of(wearer, outsider)) {
+            assertThatIllegalArgumentException().isThrownBy(() -> boardService.updateStatus(id, "대여가능", actor, null));
+        }
+        for (String status : List.of("대여중", "대여완료")) {
+            boardService.updateStatus(id, status, seller, null);
+            assertThatIllegalArgumentException().isThrownBy(() -> boardService.updateStatus(id, "대여가능", seller, null));
+            var persisted = boards.findById(id).orElseThrow();
+            assertThat(persisted.getStatus()).isEqualTo(status);
+            assertThat(persisted.getBuyer().getId()).isEqualTo(wearer.getId());
+        }
+    }
+
+    @Test
+    void cancellationAndRentalStartCannotBothSucceed() throws Exception {
+        Long id = board.getId();
+        chat.confirmDeal(id, wearer.getId(), seller);
+        var start = new CyclicBarrier(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<String>> results = new ArrayList<>();
+            for (String target : List.of("대여가능", "대여중")) {
+                results.add(executor.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    try {
+                        return boardService.updateStatus(id, target, seller, null).getStatus();
+                    } catch (IllegalArgumentException rejected) {
+                        assertThat(rejected).hasMessageContaining("상태 전환이 불가능합니다");
+                        return null;
+                    }
+                }));
+            }
+            List<String> winners = new ArrayList<>();
+            for (var result : results) {
+                String winner = result.get(20, TimeUnit.SECONDS);
+                if (winner != null) winners.add(winner);
+            }
+            var persisted = boards.findById(id).orElseThrow();
+            assertThat(winners).containsExactly(persisted.getStatus());
+            if ("대여가능".equals(persisted.getStatus())) {
+                assertThat(persisted.getBuyer()).isNull();
+            } else {
+                assertThat(persisted.getBuyer().getId()).isEqualTo(wearer.getId());
+            }
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
     private HttpResponse<String> patchAsSeller(HttpClient client, String path) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(10))
@@ -377,6 +469,122 @@ class ChatIntegrationTest {
     private void reserve(boolean viaChat, User actor, Long buyerId) {
         if (viaChat) chat.confirmDeal(board.getId(), buyerId, actor);
         else boardService.updateStatus(board.getId(), "예약중", actor, buyerId);
+    }
+
+    private void setPassword(User member) {
+        member.setPassword(encoder.encode("test-password"));
+        users.saveAndFlush(member);
+    }
+
+    @Test
+    void withdrawalRemovesAvailableListingAndOtherMembersWishes() {
+        setPassword(seller);
+        wishes.saveAndFlush(new Wishlist(outsider, board));
+        userService.deleteUser(seller.getEmail(), "test-password");
+        assertThat(boards.existsById(board.getId())).isFalse();
+        assertThat(wishes.countByBoardId(board.getId())).isZero();
+        assertThat(users.existsById(outsider.getId())).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void withdrawalCancelsReservationAndRemovesOnlyOwnListing(boolean sellerLeaves) {
+        User leaving = sellerLeaves ? seller : wearer;
+        setPassword(leaving);
+        chat.confirmDeal(board.getId(), wearer.getId(), seller);
+        userService.deleteUser(leaving.getEmail(), "test-password");
+        assertThat(users.existsById(leaving.getId())).isFalse();
+        assertThat(histories.existsById(board.getId())).isFalse();
+        if (sellerLeaves) {
+            assertThat(boards.existsById(board.getId())).isFalse();
+        } else {
+            var available = boards.findById(board.getId()).orElseThrow();
+            assertThat(available.getBuyer()).isNull();
+            assertThat(available.getStatus()).isEqualTo("대여가능");
+        }
+    }
+
+    @Test
+    void activeRentalBlocksBothMembersBeforeCleanup() {
+        chat.confirmDeal(board.getId(), wearer.getId(), seller);
+        boardService.updateStatus(board.getId(), "대여중", seller, null);
+        for (User member : List.of(seller, wearer)) {
+            setPassword(member);
+            assertThatIllegalArgumentException().isThrownBy(() -> userService.deleteUser(member.getEmail(), "test-password"))
+                    .withMessageContaining("반납 완료");
+            assertThat(users.existsById(member.getId())).isTrue();
+        }
+        assertThat(rooms.existsById(roomId)).isTrue();
+        assertThat(boards.findById(board.getId()).orElseThrow().getStatus()).isEqualTo("대여중");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void completedHistorySurvivesEitherWithdrawalAndIsRemovedAfterBoth(boolean sellerFirst) {
+        setPassword(seller);
+        setPassword(wearer);
+        chat.confirmDeal(board.getId(), wearer.getId(), seller);
+        boardService.updateStatus(board.getId(), "대여중", seller, null);
+        boardService.updateStatus(board.getId(), "대여완료", seller, null);
+        assertThat(histories.findById(board.getId()).orElseThrow().getCompletedAt()).isNotNull();
+        assertThat(boardService.getRenterBoards(wearer, null)).hasSize(1);
+        assertThat(boardService.getPosts(outsider, null, 100).items())
+                .noneMatch(item -> item.getId().equals(board.getId()));
+        User first = sellerFirst ? seller : wearer;
+        User last = sellerFirst ? wearer : seller;
+        userService.deleteUser(first.getEmail(), "test-password");
+        var items = sellerFirst ? boardService.getRenterBoards(last, "대여완료")
+                : boardService.getOwnerBoards(last, "대여완료");
+        assertThat(items).hasSize(1);
+        var item = items.get(0);
+        assertThat(item.getTitle()).isEqualTo(board.getTitle());
+        assertThat(item.getCompletedAt()).isNotNull();
+        assertThat(item.isArchived()).isEqualTo(sellerFirst);
+        assertThat(boardService.getPost(board.getId(), last).getCompletedAt()).isNotNull();
+        if (sellerFirst) {
+            assertThatIllegalArgumentException().isThrownBy(() -> boardService.getPost(board.getId(), outsider));
+            assertThatIllegalArgumentException().isThrownBy(() -> boardService.getPost(board.getId(), null));
+        }
+        assertThat(sellerFirst ? item.getSellerNickname() : item.getBuyerNickname()).isEqualTo("탈퇴한 회원");
+        userService.deleteUser(last.getEmail(), "test-password");
+        assertThat(histories.existsById(board.getId())).isFalse();
+    }
+
+    @Test
+    void legacyCompletionIsArchivedWithoutInventingCompletionDate() {
+        setPassword(seller);
+        board.setBuyer(wearer);
+        board.setStatus("대여완료");
+        boards.saveAndFlush(board);
+        userService.deleteUser(seller.getEmail(), "test-password");
+        var history = boardService.getRenterBoards(wearer, null);
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).getCompletedAt()).isNull();
+        assertThat(boardService.getRenterBoards(wearer, "예약중")).isEmpty();
+    }
+
+    @Test
+    void withdrawalHttpContractBlocksActiveRentalAndPreservesCompletedHistory() throws Exception {
+        setPassword(seller);
+        chat.confirmDeal(board.getId(), wearer.getId(), seller);
+        boardService.updateStatus(board.getId(), "대여중", seller, null);
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(JwtUtil.generateToken(seller.getEmail(), "ROLE_USER"));
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        var request = new HttpEntity<>(Map.of("password", "test-password"), headers);
+        var blocked = rest.exchange("/auth/delete", HttpMethod.DELETE, request, byte[].class);
+        assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(mapper.readTree(blocked.getBody()).path("message").asText()).contains("반납 완료");
+        boardService.updateStatus(board.getId(), "대여완료", seller, null);
+        assertThat(rest.exchange("/auth/delete", HttpMethod.DELETE, request, String.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        headers.setBearerAuth(JwtUtil.generateToken(wearer.getEmail(), "ROLE_USER"));
+        var result = rest.exchange("/board/my/renter", HttpMethod.GET, new HttpEntity<>(headers), byte[].class);
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var item = mapper.readTree(result.getBody()).path("items").get(0);
+        assertThat(item.path("archived").asBoolean()).isTrue();
+        assertThat(item.path("sellerNickname").asText()).isEqualTo("탈퇴한 회원");
+        assertThat(item.path("completedAt").isTextual()).isTrue();
     }
 
     private User createUser(String role, String suffix) {

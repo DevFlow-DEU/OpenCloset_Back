@@ -2,6 +2,7 @@ package DevFlow.OpenCloset_Back.Board.dto.res;
 
 import DevFlow.OpenCloset_Back.Board.entity.Board;
 import io.swagger.v3.oas.annotations.media.Schema;
+import DevFlow.OpenCloset_Back.Rental.entity.RentalHistory;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -79,6 +80,31 @@ public class BoardCreateResponsetDto {
 
     @Schema(description = "내가 등록한 상품인지 여부 (로그인 안 했으면 기본 false)", example = "false")
     private boolean isOwner;
+
+    @Schema(description = "반납 완료 시각. 과거 기록은 시각 미상일 수 있습니다.", nullable = true)
+    private LocalDateTime completedAt;
+    @Schema(description = "원본 게시물 삭제 후 거래 내역만 남은 경우 true")
+    private boolean archived;
+
+    public void applyHistory(RentalHistory history) {
+        completedAt = history.getCompletedAt();
+        if (history.getBuyer() == null) buyerNickname = "탈퇴한 회원";
+    }
+
+    public static BoardCreateResponsetDto archived(RentalHistory history) {
+        var dto = new BoardCreateResponsetDto();
+        dto.archived = true;
+        dto.id = history.getBoardId();
+        dto.title = history.getTitle();
+        dto.createAt = history.getBoardCreatedAt();
+        dto.images = List.of();
+        dto.status = "대여완료";
+        dto.sellerNickname = "탈퇴한 회원";
+        dto.buyerId = history.getBuyer().getId();
+        dto.buyerNickname = history.getBuyer().getNickname();
+        dto.applyHistory(history);
+        return dto;
+    }
 
     public void setIsWished(boolean isWished) {
         this.isWished = isWished;

@@ -38,7 +38,7 @@ class ChatServiceTest {
     private final ChatAccessService access = mock(ChatAccessService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final ChatService service = new ChatService(rooms, messages, boards,
-            new RentalService(boards, rooms, users), access, events);
+            new RentalService(boards, rooms, users, mock(DevFlow.OpenCloset_Back.Rental.Repository.RentalHistoryRepository.class)), access, events);
 
     @Test
     @SuppressWarnings("deprecation")

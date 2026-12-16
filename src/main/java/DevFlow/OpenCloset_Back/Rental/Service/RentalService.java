@@ -5,6 +5,10 @@ import DevFlow.OpenCloset_Back.Board.entity.Board;
 import DevFlow.OpenCloset_Back.Chat.ChatRoom.Repository.ChatRoomRepository;
 import DevFlow.OpenCloset_Back.User.User_Repository.UserRepository;
 import DevFlow.OpenCloset_Back.User.entity.User;
+import DevFlow.OpenCloset_Back.Rental.Repository.RentalHistoryRepository;
+import DevFlow.OpenCloset_Back.Rental.entity.RentalHistory;
+import java.time.LocalDateTime;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +19,7 @@ public class RentalService {
     private final BoardRepository boards;
     private final ChatRoomRepository rooms;
     private final UserRepository users;
+    private final RentalHistoryRepository histories;
 
     @Transactional
     public Board changeStatus(Long boardId, String target, User actor, Long buyerId) {
@@ -30,6 +35,11 @@ public class RentalService {
         }
 
         String current = board.getStatus();
+        if ("예약중".equals(current) && "대여가능".equals(target)) {
+            cancelReservation(board);
+            return board;
+        }
+
         String next = switch (current) {
             case "대여가능" -> "예약중";
             case "예약중" -> "대여중";
@@ -44,7 +54,45 @@ public class RentalService {
             board.setBuyer(requireBorrower(boardId, actor.getId(), buyerId));
         }
         board.setStatus(next);
+        if ("대여완료".equals(next)) {
+            histories.save(new RentalHistory(board, LocalDateTime.now()));
+        }
         return board;
+    }
+
+    private void cancelReservation(Board board) {
+        board.setBuyer(null);
+        board.setStatus("대여가능");
+    }
+
+    @Transactional
+    public void prepareWithdrawal(Long memberId) {
+        var affected = boards.lockForWithdrawal(memberId);
+        if (affected.stream().anyMatch(board -> "대여중".equals(board.getStatus()))) {
+            throw new IllegalArgumentException("대여 중인 상품이 있습니다. 반납 완료 후 탈퇴해 주세요.");
+        }
+
+        var records = histories.lockForWithdrawal(memberId);
+        var recordedIds = records.stream().map(RentalHistory::getBoardId).collect(Collectors.toSet());
+        for (Board board : affected) {
+            if ("예약중".equals(board.getStatus())) {
+                cancelReservation(board);
+            } else if ("대여완료".equals(board.getStatus())) {
+                // 이력 도입 전 완료 건은 실제 완료 시각을 알 수 없다.
+                if (!recordedIds.contains(board.getId())) {
+                    records.add(histories.save(new RentalHistory(board, null)));
+                }
+                if (board.getBuyer() != null && memberId.equals(board.getBuyer().getId())) {
+                    board.setBuyer(null);
+                }
+            }
+        }
+        for (RentalHistory record : records) {
+            record.detachMember(memberId);
+            if (record.getSeller() == null && record.getBuyer() == null) {
+                histories.delete(record);
+            }
+        }
     }
 
     private User requireBorrower(Long boardId, Long sellerId, Long buyerId) {

@@ -13,6 +13,8 @@ import DevFlow.OpenCloset_Back.User.dto.res.MyPageProfileResponseDto;
 import DevFlow.OpenCloset_Back.User.dto.res.MyProductResponseDto;
 import DevFlow.OpenCloset_Back.User.dto.res.UserResponeDto;
 import DevFlow.OpenCloset_Back.User.entity.User;
+import DevFlow.OpenCloset_Back.Rental.Service.RentalService;
+import org.springframework.transaction.annotation.Isolation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -33,6 +35,7 @@ import java.io.File;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final RentalService rentalService;
     private final BCryptPasswordEncoder passwordEncoder;
     private final EmailService emailService;
     private final BoardRepository boardRepository;
@@ -178,7 +181,7 @@ public class UserService {
         userRepository.save(user);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteUser(String email, String password) {
         User user = findByEmail(email);
 
@@ -187,6 +190,8 @@ public class UserService {
         }
 
         Long userId = user.getId();
+
+        rentalService.prepareWithdrawal(userId);
 
         // 0. 찜 데이터 삭제
         wishlistRepository.deleteByUserId(userId);
@@ -203,6 +208,7 @@ public class UserService {
         // 3. 카테고리 엔티티 삭제 (Board 참조하므로 Board보다 먼저 삭제)
         List<Board> userBoards = boardRepository.findBySellerId(userId);
         if (!userBoards.isEmpty()) {
+            wishlistRepository.deleteByBoardIn(userBoards);
             topRepository.deleteByBoardIn(userBoards);
             bottomRepository.deleteByBoardIn(userBoards);
             outerRepository.deleteByBoardIn(userBoards);
