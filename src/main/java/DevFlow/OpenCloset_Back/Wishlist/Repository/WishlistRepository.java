@@ -2,6 +2,7 @@ package DevFlow.OpenCloset_Back.Wishlist.Repository;
 
 import DevFlow.OpenCloset_Back.Wishlist.Entity.Wishlist;
 import DevFlow.OpenCloset_Back.Board.entity.Board;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -24,6 +25,7 @@ public interface WishlistRepository extends JpaRepository<Wishlist, Long> {
     boolean existsByUserIdAndBoardId(Long userId, Long boardId);
 
     // 유저의 전체 찜 목록 (최신순)
+    @EntityGraph(attributePaths = {"board.seller", "board.buyer", "board.images"})
     List<Wishlist> findByUserIdOrderByCreatedAtDesc(Long userId);
 
     // 특정 게시물의 찜 개수

@@ -42,6 +42,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     environment:
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET to a random key of at least 32 bytes}"
       DB_URL: jdbc:mariadb://db:3306/OpenCloset?sslMode=disable
       DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}

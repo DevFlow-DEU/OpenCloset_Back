@@ -33,6 +33,7 @@ public class SearchController {
                     + "로그인한 유저의 주소 기반으로 필터링됩니다. 정렬: 최신순 고정. (토큰 인증 필수)"
     )
     @ApiResponse(responseCode = "200", description = "검색 성공")
+    @ApiResponse(responseCode = "500", description = "검색 처리 오류")
     @PostMapping
     public ResponseEntity<List<BoardSearchResponseDto>> searchBoards(@RequestBody BoardSearchRequestDto request,
             @AuthenticationPrincipal UserDetails userDetails) {

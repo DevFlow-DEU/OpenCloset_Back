@@ -9,8 +9,11 @@ services:
       # .env에 정의한 변수를 사용합니다.
       MARIADB_DATABASE: OpenCloset
       MARIADB_ROOT_PASSWORD: ${DB_PASSWORD}
-    ports:
-      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     volumes:
       - db_data:/var/lib/mysql
 
@@ -27,20 +30,29 @@ services:
   # 스프링 부트 애플리케이션 서비스
   app:
     build: .
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 20s
     container_name: opencloset-app
     restart: always
     # Redis가 연결을 받을 준비가 된 다음에 앱을 시작합니다.
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
       redis:
         condition: service_healthy
     ports:
       - "80:8080"
     env_file: .env
     environment:
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET to a random key of at least 32 bytes}"
       # [중요] 컨테이너 환경에서는 localhost가 아닌 서비스 이름(db)으로 접속해야 합니다.
       SPRING_DATASOURCE_URL: jdbc:mariadb://db:3306/OpenCloset?createDatabaseIfNotExist=true&sslMode=disable
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      SPRING_JPA_SHOW_SQL: "false"
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
     volumes:

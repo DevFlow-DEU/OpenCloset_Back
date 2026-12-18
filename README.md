@@ -287,6 +287,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 | 환경 변수 | 용도 |
 | --- | --- |
+| `JWT_SECRET` | 환경별로 별도 생성한 32바이트 이상의 무작위 서명 키. `openssl rand -hex 32`로 생성해 로컬 Compose는 .env에, IDE 및 직접 실행은 프로세스 환경변수에 설정합니다. |
 | `DB_USERNAME`, `DB_PASSWORD`, `DB_ROOT_PASSWORD` | 로컬 MariaDB 계정과 비밀번호. 처음 시작하기 전에 설정합니다. |
 | `APP_PORT`, `DB_PORT`, `REDIS_PORT` | 호스트에서 접속할 포트. 기본값은 각각 `8080`, `13306`, `6379`입니다. |
 | `EMAIL_PASSWORD`, `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET`, `KAKAO_REDIRECT_URI` | 메일 발송과 카카오 로그인에 필요한 설정. 해당 기능을 사용할 때 개발용 값을 입력합니다. |

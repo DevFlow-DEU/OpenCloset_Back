@@ -53,4 +53,8 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+	// Never issue fixture tokens with the developer's or server's signing key.
+	doFirst {
+		environment 'JWT_SECRET', UUID.randomUUID().toString()
+	}
 }

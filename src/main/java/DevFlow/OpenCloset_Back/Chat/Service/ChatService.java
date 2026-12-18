@@ -28,6 +28,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import DevFlow.OpenCloset_Back.Chat.ChatRoom.Repository.ChatRoomRepository.RoomSummary;
 
 @Slf4j
 @Service
@@ -85,10 +87,16 @@ public class ChatService {
      */
     @Transactional(readOnly = true)
     public List<ChatRoomResponseDto> getMyRooms(User user) {
-        List<ChatRoom> rooms = chatRoomRepository.findBySellerIdOrWearerId(user.getId(), user.getId());
-
+        List<ChatRoom> rooms = chatRoomRepository.findMyRooms(user.getId());
+        if (rooms.isEmpty()) return List.of();
+        var summaries = chatRoomRepository.findMySummaries(user.getId()).stream()
+                .collect(Collectors.toMap(RoomSummary::getRoomId, summary -> summary));
         return rooms.stream()
-                .map(room -> toRoomResponseDto(room, user))
+                .map(room -> {
+                    var summary = summaries.get(room.getId());
+                    return toRoomResponseDto(room, user, summary == null ? null : summary.getLastMessage(),
+                            summary == null ? 0 : summary.getUnreadCount());
+                })
                 .toList();
     }
 
@@ -228,11 +236,6 @@ public class ChatService {
     // ============================================
 
     private ChatRoomResponseDto toRoomResponseDto(ChatRoom room, User currentUser) {
-        // 상대방 결정 (내가 seller면 상대방은 wearer, 반대도 마찬가지)
-        User opponent = room.getSeller().getId().equals(currentUser.getId())
-                ? room.getWearer()
-                : room.getSeller();
-
         // 마지막 메시지
         String lastMessage = chatMessageRepository.findTopByChatRoomIdOrderBySentAtDescIdDesc(room.getId())
                 .map(ChatMessage::getMessage)
@@ -241,6 +244,16 @@ public class ChatService {
         // 안 읽은 메시지 수
         int unreadCount = (int) chatMessageRepository
                 .countByChatRoomIdAndSenderIdNotAndIsReadFalse(room.getId(), currentUser.getId());
+
+        return toRoomResponseDto(room, currentUser, lastMessage, unreadCount);
+    }
+
+    private ChatRoomResponseDto toRoomResponseDto(ChatRoom room, User currentUser,
+                                                   String lastMessage, int unreadCount) {
+        // 상대방 결정 (내가 seller면 상대방은 wearer, 반대도 마찬가지)
+        User opponent = room.getSeller().getId().equals(currentUser.getId())
+                ? room.getWearer()
+                : room.getSeller();
 
         // 게시물 이미지 (첫 번째)
         List<String> images = room.getBoard().getFullImageUrls();

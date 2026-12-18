@@ -2,6 +2,7 @@ package DevFlow.OpenCloset_Back.Board.Repository;
 
 import DevFlow.OpenCloset_Back.Board.entity.Board;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Lock;
@@ -33,6 +34,7 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
 
         void deleteBySellerId(Long sellerId);
 
+        @EntityGraph(attributePaths = "images")
         @Query("SELECT b FROM Board b " +
                         "WHERE (:title IS NULL OR LOWER(b.title) LIKE LOWER(CONCAT('%', :title, '%'))) " +
                         "AND (:description IS NULL OR LOWER(b.description) LIKE LOWER(CONCAT('%', :description, '%'))) "
@@ -55,15 +57,19 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
                         Sort sort);
 
         // 상태관리: seller의 전체 게시물 조회 (최신순)
+        @EntityGraph(attributePaths = {"seller", "buyer", "images"})
         List<Board> findBySellerIdOrderByCreatedAtDesc(Long sellerId);
 
         // 상태관리: seller의 게시물을 상태별로 조회 (최신순)
+        @EntityGraph(attributePaths = {"seller", "buyer", "images"})
         List<Board> findBySellerIdAndStatusOrderByCreatedAtDesc(Long sellerId, String status);
 
         // Renter 필터: buyer인 게시물 전체 조회 (빌린 것)
+        @EntityGraph(attributePaths = {"seller", "buyer", "images"})
         List<Board> findByBuyerIdOrderByCreatedAtDesc(Long buyerId);
 
         // Renter 필터: buyer인 게시물 상태별 조회
+        @EntityGraph(attributePaths = {"seller", "buyer", "images"})
         List<Board> findByBuyerIdAndStatusOrderByCreatedAtDesc(Long buyerId, String status);
 
 }

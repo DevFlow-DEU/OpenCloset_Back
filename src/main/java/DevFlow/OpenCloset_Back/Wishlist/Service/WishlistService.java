@@ -30,7 +30,7 @@ public class WishlistService {
      */
     @Transactional
     public boolean toggleWishlist(User user, Long boardId) {
-        Board board = boardRepository.findById(boardId)
+        Board board = boardRepository.findByIdForUpdate(boardId)
                 .orElseThrow(() -> new IllegalArgumentException("게시물을 찾을 수 없습니다. id=" + boardId));
 
         Optional<Wishlist> existing = wishlistRepository.findByUserIdAndBoardId(user.getId(), boardId);

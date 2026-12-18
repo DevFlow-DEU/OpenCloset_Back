@@ -92,7 +92,7 @@ public class BoardController {
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "게시물 생성 성공",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = BoardCreateResponsetDto.class))),
-            @ApiResponse(responseCode = "400", description = "판매자의 프로필 동네 미등록 등 잘못된 등록 요청",
+            @ApiResponse(responseCode = "400", description = "내 동네 미등록, 미지원 카테고리, 음수 가격 또는 종료일이 시작일보다 빠른 경우",
                     content = @Content(mediaType = "application/json", examples = @ExampleObject(name = "내 동네 미설정",
                             value = "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"상품을 등록하려면 먼저 내 동네를 설정해 주세요.\",\"timestamp\":\"2026-11-11T10:00:00\"}")))
     })
@@ -113,6 +113,7 @@ public class BoardController {
 
     @Operation(summary = "게시물 수정 (로직 구현됨 ✅)", description = "본인이 작성한 게시물을 수정합니다. 카테고리가 바뀌면 서브 테이블 매핑도 자동으로 이전됩니다. 이미지를 보내면 새 이미지로 덮어써집니다. (토큰 인증 필수)")
     @ApiResponse(responseCode = "200", description = "게시물 수정 성공")
+    @ApiResponse(responseCode = "400", description = "소유자 불일치, 미지원 카테고리, 음수 가격 또는 종료일이 시작일보다 빠른 경우")
     @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public BoardCreateResponsetDto updateBoard(
             @io.swagger.v3.oas.annotations.Parameter(description = "수정할 게시물 ID", example = "1") @PathVariable Long id,

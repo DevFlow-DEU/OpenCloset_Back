@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.LocalDate;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -71,56 +72,49 @@ public class BoardService {
 
     @Transactional(readOnly = true)
     public List<TopsResponseDto> getTops() {
-        return topRepository.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return topRepository.findByBoard_StatusNot("대여완료").stream()
                 .map(TopsResponseDto::new)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<BottomsReponseDto> getBottoms() {
-        return bottomRepository.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return bottomRepository.findByBoard_StatusNot("대여완료").stream()
                 .map(BottomsReponseDto::new)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<OutherResponseDto> getOuters() {
-        return outerRepository.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return outerRepository.findByBoard_StatusNot("대여완료").stream()
                 .map(OutherResponseDto::new)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<One_pieceResponseDto> getOnePieces() {
-        return onePieceRepository.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return onePieceRepository.findByBoard_StatusNot("대여완료").stream()
                 .map(One_pieceResponseDto::new)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<JewelryResponseDto> getJewelry() {
-        return jewelryRepossitory.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return jewelryRepossitory.findByBoard_StatusNot("대여완료").stream()
                 .map(JewelryResponseDto::new)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<ShoesResponseDto> getShoes() {
-        return shoesRepository.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return shoesRepository.findByBoard_StatusNot("대여완료").stream()
                 .map(ShoesResponseDto::new)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<BagsResponseDto> getBags() {
-        return bagRepository.findAll().stream()
-                .filter(entry -> !"대여완료".equals(entry.getBoard().getStatus()))
+        return bagRepository.findByBoard_StatusNot("대여완료").stream()
                 .map(BagsResponseDto::new)
                 .toList();
     }
@@ -132,6 +126,7 @@ public class BoardService {
             throw new IllegalArgumentException("상품을 등록하려면 먼저 내 동네를 설정해 주세요.");
         }
 
+        validateProduct(req.getCategory(), req.getPrice(), req.getStartDate(), req.getEndDate());
         List<MultipartFile> files = req.getImages();
         List<String> imagePaths = new ArrayList<>();
 
@@ -157,35 +152,7 @@ public class BoardService {
         Board board = new Board(req, imagePaths, seller);
         boardRepository.save(board);
 
-        if (req.getCategory().equals("top")) { // 상의
-            Top top = new Top(board);
-            topRepository.save(top);
-        }
-        if (req.getCategory().equals("bottom")) { // 하의
-            Bottom bottom = new Bottom(board);
-            bottomRepository.save(bottom);
-        }
-        if (req.getCategory().equals("outer")) { // 아우터
-            Outer_ outer = new Outer_(board);
-            outerRepository.save(outer);
-        }
-        if (req.getCategory().equals("jewelry")) { // 주얼리
-            Jewelry jewelry = new Jewelry(board);
-            jewelryRepossitory.save(jewelry);
-        }
-        if (req.getCategory().equals("one piece")) { // 원피스
-            One_Piece one_piece = new One_Piece(board);
-            onePieceRepository.save(one_piece);
-        }
-        if (req.getCategory().equals("shoes")) {
-            Shoes shoes = new Shoes(board);
-            shoesRepository.save(shoes);
-        }
-        if (req.getCategory().equals("bag")) {
-            Bag bag = new Bag(board);
-            bagRepository.save(bag);
-        }
-
+        saveCategoryMapping(board, req.getCategory());
         return new BoardCreateResponsetDto(board);
     }
 
@@ -275,7 +242,7 @@ public class BoardService {
      * 게시물 수정 (내용, 카테고리, 이미지 등)
      * 본인(seller)만 수정 가능
      */
-    @Transactional
+    @Transactional(rollbackFor = IOException.class)
     public BoardCreateResponsetDto updateBoard(Long boardId, BoardUpdateRequestDto req, User user) throws IOException {
         // 상품 수정 시 이전 상태와 대여자로 예약 결과를 덮어쓰지 않도록 직렬화한다.
         Board board = boardRepository.findByIdForUpdate(boardId)
@@ -318,6 +285,10 @@ public class BoardService {
             board.setEndDate(req.getEndDate());
         }
 
+        String newCategory = req.getCategory() == null || req.getCategory().isBlank()
+                ? board.getCategory() : req.getCategory();
+        validateProduct(newCategory, board.getPrice(), board.getStartDate(), board.getEndDate());
+
         // 2. 이미지 업데이트 (신규 이미지가 들어왔을 때만 교체)
         List<MultipartFile> files = req.getImages();
         if (files != null && !files.isEmpty()) {
@@ -346,8 +317,7 @@ public class BoardService {
 
         // 3. 카테고리 변경 시 매핑 테이블 업데이트
         String oldCategory = board.getCategory();
-        String newCategory = req.getCategory();
-        if (newCategory != null && !newCategory.trim().isEmpty() && !newCategory.equals(oldCategory)) {
+        if (!newCategory.equals(oldCategory)) {
             deleteCategoryMapping(board);
             board.setCategory(newCategory);
             saveCategoryMapping(board, newCategory);
@@ -355,6 +325,20 @@ public class BoardService {
 
         boardRepository.save(board);
         return new BoardCreateResponsetDto(board);
+    }
+
+    private static final Set<String> CATEGORIES = Set.of("top", "bottom", "outer", "jewelry", "one piece", "shoes", "bag");
+
+    private static void validateProduct(String category, Long price, LocalDate start, LocalDate end) {
+        if (category == null || !CATEGORIES.contains(category)) {
+            throw new IllegalArgumentException("지원하는 상품 카테고리를 선택해 주세요.");
+        }
+        if (price != null && price < 0) {
+            throw new IllegalArgumentException("대여 가격은 0원 이상이어야 합니다.");
+        }
+        if (start != null && end != null && start.isAfter(end)) {
+            throw new IllegalArgumentException("대여 종료일은 시작일보다 빠를 수 없습니다.");
+        }
     }
 
     private void deleteCategoryMapping(Board board) {

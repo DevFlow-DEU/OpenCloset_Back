@@ -58,6 +58,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
+import DevFlow.OpenCloset_Back.Chat.ChatMessage.Entity.ChatMessage;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -163,6 +164,24 @@ class ChatIntegrationTest {
                 if (user != null) users.deleteById(user.getId());
             }
         });
+    }
+
+    @Test
+    void roomListSeparatesEmptyRoomsAndBreaksTimestampTiesById() {
+        var empty = chat.createRoom(board.getId(), outsider);
+        var room = rooms.findById(roomId).orElseThrow();
+        var first = new ChatMessage(room, wearer, "first");
+        var second = new ChatMessage(room, seller, "second");
+        second.setSentAt(first.getSentAt());
+        messages.saveAllAndFlush(List.of(first, second));
+        var mine = chat.getMyRooms(seller);
+        assertThat(mine).hasSize(2);
+        var other = mine.stream().filter(r -> r.getRoomId().equals(empty.getRoomId())).findFirst().orElseThrow();
+        assertThat(other.getUnreadCount()).isZero();
+        assertThat(other.getLastMessage()).isNull();
+        assertThat(myRoom(seller).getLastMessage()).isEqualTo("second");
+        assertThat(myRoom(seller).getUnreadCount()).isOne();
+        assertThat(chat.getMyRooms(outsider)).hasSize(1);
     }
 
     @Test

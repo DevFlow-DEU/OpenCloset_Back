@@ -1,6 +1,14 @@
 package DevFlow.OpenCloset_Back.Board;
 
 import DevFlow.OpenCloset_Back.Board.Service.BoardListCursor;
+import DevFlow.OpenCloset_Back.Board.Service.BoardService;
+import DevFlow.OpenCloset_Back.Board.dto.req.BoardUpdateRequestDto;
+import DevFlow.OpenCloset_Back.User.User_Repository.UserRepository;
+import org.springframework.web.multipart.MultipartFile;
+import java.io.File;
+import java.io.IOException;
+import java.time.LocalDate;
+import static org.mockito.Mockito.*;
 import DevFlow.OpenCloset_Back.Login.Jwt_Util.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,6 +71,57 @@ class BoardPaginationIntegrationTest extends BoardPaginationTestDatabase {
 
     @BeforeEach void seed() { BoardListTestData.seed(jdbc, 135); }
     @AfterEach void cleanUp() { BoardListTestData.clear(jdbc); }
+
+    @Autowired BoardService boardService;
+    @Autowired UserRepository users;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/search", "/search/advanced", "/board/top", "/wishlist/my"})
+    void listQueriesStayBounded(String path) throws Exception {
+        jdbc.update("update board set status='대여완료' where id=2");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(JwtUtil.generateToken(BoardListTestData.EMAIL, "ROLE_USER"));
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        boolean search = path.startsWith("/search");
+        capture.statements.clear();
+        var response = rest.exchange(path, search ? HttpMethod.POST : HttpMethod.GET,
+                new HttpEntity<>(search ? "{}" : null, headers), byte[].class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode body = mapper.readTree(response.getBody());
+        JsonNode items = body.isArray() ? body : body.path("items");
+        assertThat(items.size()).isEqualTo(search ? 114 : path.equals("/board/top") ? 134 : 14);
+        assertThat(items.get(0).path(search ? "imageUrls" : "images").size()).isEqualTo(2);
+        System.out.println(path + " SQL count = " + capture.statements.size());
+        assertThat(capture.statements.size()).as(path).isLessThanOrEqualTo(5);
+    }
+
+    @Test
+    void uploadFailureRollsBackProductEdits() throws IOException {
+        var request = new BoardUpdateRequestDto();
+        request.setTitle("page-fixture-changed");
+        MultipartFile image = mock(MultipartFile.class);
+        when(image.getOriginalFilename()).thenReturn("test.jpg");
+        doThrow(new IOException("write failed")).when(image).transferTo(any(File.class));
+        request.setImages(List.of(image));
+        var seller = users.findById(1L).orElseThrow();
+        assertThatThrownBy(() -> boardService.updateBoard(1L, request, seller)).isInstanceOf(IOException.class);
+        assertThat(jdbc.queryForObject("select title from board where id=1", String.class)).isEqualTo("page-fixture-1");
+    }
+
+    @Test
+    void partialEditsValidateAgainstStoredValues() {
+        var seller = users.findById(1L).orElseThrow();
+        var request = new BoardUpdateRequestDto();
+        request.setStartDate(LocalDate.of(2026, 5, 9));
+        assertThatThrownBy(() -> boardService.updateBoard(1L, request, seller)).isInstanceOf(IllegalArgumentException.class);
+        request.setStartDate(null);
+        request.setCategory("unknown");
+        assertThatThrownBy(() -> boardService.updateBoard(1L, request, seller)).isInstanceOf(IllegalArgumentException.class);
+        request.setCategory(null);
+        request.setPrice(-1L);
+        assertThatThrownBy(() -> boardService.updateBoard(1L, request, seller)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(jdbc.queryForObject("select count(*) from top where board_id=1", Integer.class)).isOne();
+    }
 
     @Test
     void defaultFirstWindowUsesSqlLimitAndBoundedAssociationQueries() throws Exception {

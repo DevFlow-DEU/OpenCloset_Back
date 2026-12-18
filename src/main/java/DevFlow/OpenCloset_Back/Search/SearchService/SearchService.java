@@ -7,14 +7,14 @@ import DevFlow.OpenCloset_Back.Search.Dto.res.BoardSearchResponseDto;
 import DevFlow.OpenCloset_Back.Search.Dto.res.SearchResultResponseDto;
 import DevFlow.OpenCloset_Back.Wishlist.Service.WishlistService;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Set;
 
-@Slf4j
+@Transactional(readOnly = true)
 @Service
 @RequiredArgsConstructor
 public class SearchService {
@@ -27,30 +27,19 @@ public class SearchService {
      * 정렬: 최신순 고정
      */
     public List<BoardSearchResponseDto> searchBoards(BoardSearchRequestDto req, String address) {
-        log.info("기본 검색 - title: '{}', desc: '{}', size: '{}'", req.getTitle(), req.getDescription(), req.getSize());
+        List<Board> results = boardRepository.searchBoards(
+                emptyToNull(req.getTitle()),
+                emptyToNull(req.getDescription()),
+                emptyToNull(req.getSize()),
+                null,  // sex — 기본 검색에서는 미사용
+                null,  // category
+                null,  // minPrice
+                null,  // maxPrice
+                address,
+                Sort.by(Sort.Direction.DESC, "createdAt")
+        );
 
-        try {
-            List<Board> results = boardRepository.searchBoards(
-                    emptyToNull(req.getTitle()),
-                    emptyToNull(req.getDescription()),
-                    emptyToNull(req.getSize()),
-                    null,  // sex — 기본 검색에서는 미사용
-                    null,  // category
-                    null,  // minPrice
-                    null,  // maxPrice
-                    address,
-                    Sort.by(Sort.Direction.DESC, "createdAt")
-            );
-
-            log.info("기본 검색 결과: {}건", results.size());
-
-            return results.stream()
-                    .map(BoardSearchResponseDto::new)
-                    .toList();
-        } catch (Exception e) {
-            log.error("기본 검색 오류: {}", e.getMessage(), e);
-            return List.of();
-        }
+        return results.stream().map(BoardSearchResponseDto::new).toList();
     }
 
     /**
